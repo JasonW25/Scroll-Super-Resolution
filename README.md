@@ -14,12 +14,14 @@ Self-contained PyTorch implementation, pretrained weights, training pipeline, an
 
 ## Shipped Checkpoints (`weights/`)
 
-Both checkpoints share the exact same fast `3.303M`-parameter 3-level `UNet3DRestorer` architecture (`base_ch=48`, 2-channel `[z, DoG(z)]` input, `head='tri'`):
+All four checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-channel `[z, DoG(z)]` input, `head='tri'`, compatible with both PyTorch and `--backend ufsm`) at `base_ch = 48`, `32`, or `16`:
 
-| Checkpoint | Training Data | Loss | Best Use Case |
-| :--- | :--- | :--- | :--- |
-| **`weights/r7_clean.pt`** *(Recommended default)* | 4 scrolls (`0139, 0814, 0841, 0009B`; 507 train / 89 val patches) | `L1 + 0.5 * grad3d` | **#1 overall** across held-out scrolls (`0.7153` 8-scroll macro AUC; `0.6684` held-out `0139` judge) |
-| **`weights/r10_v3_surfanom.pt`** | 6 scrolls (`+0846A, +1203`; 758 train / 134 val patches) | Surface-gradient + papyrus-anomaly weighted `L1 + 0.5 * grad3d` | **#1 on core 4 scrolls** (`0.7422` vs `0.7390`), `#2` overall (`0.7143`) |
+| Checkpoint | Params / Size | Training Data | Loss | Best Use Case |
+| :--- | :---: | :--- | :--- | :--- |
+| **`weights/r7_clean.pt`** *(Recommended default)* | `3.303M` (`12.6 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`; 507 train / 89 val) | `L1 + 0.5 * grad3d` | **#1 overall** across held-out scrolls (`0.7153` 8-scroll macro AUC; `0.6684` held-out `0139` judge) |
+| **`weights/r10_v3_surfanom.pt`** | `3.303M` (`12.6 MiB`) | 6 scrolls (`+0846A, +1203`; 758 train / 134 val) | Surface-gradient + papyrus-anomaly weighted `L1 + 0.5 * grad3d` | **#1 on core 4 scrolls** (`0.7422` vs `0.7390`), `#2` overall (`0.7143`) |
+| **`weights/r7_lite32.pt`** *(Balanced Lite)* | `1.469M` (`5.62 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Ties `r7_clean` voxel metrics** (`0.9277` `r_all`, `0.1294` `fsc_hi`) at **`2.56×` faster** `ufsm` (`46.6 ms` `96³`, `~1.07 GB` VRAM) |
+| **`weights/r7_lite16.pt`** *(Ultra-Lite)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Maximum speed & low VRAM** (**`16.3 ms`** `96³` / `54.3 MVox/s` in `ufsm`, `~558 MiB` VRAM; **`0.7146`** 8-scroll macro AUC even zero-shot) |
 
 ---
 
@@ -53,6 +55,8 @@ python upscale.py --input chunk.npy --output chunk_2x.npy
 
 # Using the standalone ufsm-derived CUDA Tensor-Core backend (30xx/40xx/50xx)
 python upscale.py --input chunk.npy --backend ufsm --output chunk_2x.npy
+# Ultra-Lite 16-ch model with ufsm (~16 ms per 96^3 tile, ~558 MiB VRAM on RTX 5060 Ti)
+python upscale.py --input chunk.npy --ckpt weights/r7_lite16.pt --backend ufsm --output chunk_2x.npy
 # On RTX 50-series Blackwell (sm_120a, CUDA >= 12.8), optionally enable MXFP8:
 python upscale.py --input chunk.npy --backend ufsm --ufsm-prec mxfp8 --output chunk_2x.npy
 
@@ -93,10 +97,12 @@ python prepare_pairs.py --scrolls 0139,0814,0841,0009B --sigma-t 0.57
 python prepare_pairs.py --scrolls 0139,0814,0841,0009B,0846A,1203 --sigma-t 0.57
 ```
 
-2. **Train from scratch (`4,000` steps, `torch.compile + bf16`, ~40 min on RTX 3060 / ~20 min on RTX 5060 Ti):**
+2. **Train from scratch (`4,000` steps, `torch.compile + bf16`, ~5–18 min on RTX 5060 Ti / ~40 min on RTX 3060 for 48 ch):**
 ```bash
-# Reproduce weights/r7_clean.pt
+# Reproduce weights/r7_clean.pt (48 ch) or Lite variants (32 ch / 16 ch)
 python train.py --preset r7_clean --out runs/r7_clean.pt
+python train.py --preset r7_lite32 --out runs/r7_lite32.pt
+python train.py --preset r7_lite16 --out runs/r7_lite16.pt
 
 # Reproduce weights/r10_v3_surfanom.pt
 python train.py --preset r10_surfanom --out runs/r10_v3_surfanom.pt
@@ -114,26 +120,33 @@ Evaluated with a separate downstream 3D ink detection model fine-tuned identical
 
 | Upscaler | Macro AUC (8 scrolls) | Core-4 AUC | Unseen-4 AUC | Min Scroll AUC | `PHerc0139` Judge |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`r7_clean` (4s UNet)** | **`0.7153`** | `0.7390` | **`0.6917`** | **`0.5870`** | **`0.6684`** |
-| **`r10_v3_surfanom` (6s UNet)** | **`0.7143`** | **`0.7422`** | `0.6864` | `0.5791` | `0.6613` |
+| **`r7_clean` (4s UNet, 48 ch)** | **`0.7153`** | `0.7390` | `0.6917` | `0.5870` | **`0.6684`** |
+| **`r7_lite16` (4s Ultra-Lite 16 ch, zero-shot swap\*)** | **`0.7146`** | `0.7323` | **`0.6969`** | **`0.5931`** | `0.6645` |
+| **`r10_v3_surfanom` (6s UNet, 48 ch)** | **`0.7143`** | **`0.7422`** | `0.6864` | `0.5791` | `0.6613` |
 | `2×` Trilinear baseline | `0.6896` | `0.7056` | `0.6736` | `0.5787` | `0.6475` |
 | Native `9 µm` (no `2×` upsampling) | `0.5773` | `0.6233` | `0.5313` | `0.4783` | `0.5496` |
+
+*\*`r7_lite16` was evaluated by hot-swapping `r7_clean.pt → r7_lite16.pt` at inference time on the `r7_clean`-fine-tuned downstream ink detector with zero retraining (`-0.0007` macro AUC, `+0.0052` on the 4 unseen scrolls).*
 
 ### 2. Public `gambiarra` Judge L (`--ctx 2`, 2 seeds) & Voxel/Spectral Metrics
 - **Public `gambiarra` Judge L (`PHerc0139`, 2 seeds):** `r7_clean` **`0.7282`** vs `r10_v3_surfanom` **`0.7275`** vs `rst68` (`8.8M` 3D Restormer) `0.7227` vs `2×` trilinear `0.6864`.
 - **8-scroll native benchmark (6k-step `gambiarra`, `--ctx 2`):** `r7_clean` **`0.6796`** macro AUC (`+0.0423` over trilinear `0.6373`, `+0.09–0.11` on `0841`, `0139`, `0306B`).
 - **Held-out voxel/spectral metrics (4-scroll region split):** `r_all = 0.9277` (vs `0.8992` trilinear), `r_pap = 0.7615` (vs `0.6932`), `grad_r = 0.7251` (vs `0.5766`), Hann-windowed sub-Nyquist `fsc_hi = 0.1310` (vs `0.0252`).
 
-### 3. Inference Speed, VRAM & Parity (RTX 5060 Ti 16 GB, `weights/r7_clean.pt`)
+### 3. Inference Speed, VRAM & Parity (RTX 5060 Ti 16 GB)
 Multi-arch fatbin supports RTX 30xx/40xx/A100/L4 (`sm_80`/`sm_86`/`sm_89`) and RTX 50xx Blackwell (`sm_120a`):
 
-| Backend / Precision | `96³ → 192³` Time / VRAM | `128³ → 256³` Time / VRAM | Corr vs FP32 | Held-out `r_all / fsc_hi` (89 patches) |
+| Model / Backend | `96³ → 192³` Time / VRAM | `128³ → 256³` Time / VRAM | Corr vs FP32 | Held-out `r_all / r_pap / fsc_hi` (89 patches) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`ufsm fp16`** (`--backend ufsm`, `auto`) | **`119.4 ms`** (`7.41 MVox/s`) / **`~1.59 GB`** | **`290.4 ms`** (`7.22 MVox/s`) / **`~3.71 GB`** | **`1.000000`** | **`0.9277 / 0.1311`** (`30.2s` total) |
-| **`ufsm bf16`** (`--ufsm-prec bf16`) | `119.6 ms` / `~1.59 GB` | `290.2 ms` / `~3.71 GB` | `1.000000` | `0.9277 / 0.1310` |
-| `ufsm mxfp8` (`--ufsm-prec mxfp8`, `sm_120a`) | `204.7 ms` / `~1.59 GB` | `491.5 ms` / `~3.71 GB` | `0.999991` | `0.9277 / 0.1309` |
-| PyTorch `bf16` (`--compile`, post-warmup) | `148.8 ms` (`5.94 MVox/s`) / `4.93 GB` res | — | `0.999994` | — |
-| PyTorch `bf16` (eager default) | `278.6 ms` (`3.18 MVox/s`) / `8.32 GB` res | **OOM** (`>15.5 GB` single-pass) | `0.999993` | `0.9277 / 0.1310` (`139.4s` 2-slab) |
+| **`r7_lite16` (`16` ch) + `ufsm fp16`** (`auto`) | **`16.3 ms`** (`54.3 MVox/s`) / **`~558 MiB`** | **`41.0 ms`** (`51.2 MVox/s`) / **`~1.30 GB`** | **`1.000000`** | **`0.9268 / 0.7589 / 0.1252`** (`8.1s` total) |
+| `r7_lite16` (`16` ch) + `torch bf16 --compile` | `69.3 ms` (`12.8 MVox/s`) / `1.67 GB` res | `164.2 ms` (`12.8 MVox/s`) / `3.86 GB` res | `0.999999` | `0.9268 / 0.7590 / 0.1252` (`21.7s` eager) |
+| **`r7_lite32` (`32` ch) + `ufsm fp16`** (`auto`) | **`46.6 ms`** (`19.0 MVox/s`) / **`~1.07 GB`** | **`113.4 ms`** (`18.5 MVox/s`) / **`~2.50 GB`** | **`1.000000`** | **`0.9277 / 0.7611 / 0.1294`** (`14.5s` total) |
+| `r7_lite32` (`32` ch) + `torch bf16 --compile` | `117.6 ms` (`7.52 MVox/s`) / `3.29 GB` res | `279.6 ms` (`7.50 MVox/s`) / `7.62 GB` res | `0.999999` | `0.9277 / 0.7611 / 0.1295` (`35.5s` eager) |
+| **`r7_clean` (`48` ch) + `ufsm fp16`** (`auto`) | **`119.4 ms`** (`7.41 MVox/s`) / **`~1.59 GB`** | **`290.4 ms`** (`7.22 MVox/s`) / **`~3.71 GB`** | **`1.000000`** | **`0.9277 / 0.7615 / 0.1311`** (`30.2s` total) |
+| `r7_clean` (`48` ch) + `ufsm bf16` | `119.6 ms` / `~1.59 GB` | `290.2 ms` / `~3.71 GB` | `1.000000` | `0.9277 / 0.7615 / 0.1310` |
+| `r7_clean` (`48` ch) + `ufsm mxfp8` (`sm_120a`) | `204.7 ms` / `~1.59 GB` | `491.5 ms` / `~3.71 GB` | `0.999991` | `0.9277 / 0.7614 / 0.1309` |
+| `r7_clean` (`48` ch) + `torch bf16 --compile` | `148.8 ms` (`5.94 MVox/s`) / `4.93 GB` res | — | `0.999994` | — |
+| `r7_clean` (`48` ch) + `torch bf16` (eager) | `278.6 ms` (`3.18 MVox/s`) / `8.32 GB` res | **OOM** (`>15.5 GB` single-pass) | `0.999993` | `0.9277 / 0.7615 / 0.1310` (`139.4s` 2-slab) |
 
 ---
 

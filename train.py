@@ -2,12 +2,18 @@
 """Train and evaluate UNet3DRestorer 2x super-resolution models.
 
 Presets:
-  --preset r7_clean     : 4 scrolls (0139,0814,0841,0009B), L1 + 0.5*grad3d, 4000 steps
+  --preset r7_clean     : 4 scrolls (0139,0814,0841,0009B), L1 + 0.5*grad3d, 4000 steps (48 ch)
+  --preset r7_lite32    : 4 scrolls (0139,0814,0841,0009B), L1 + 0.5*grad3d, 4000 steps (32 ch)
+  --preset r7_lite16    : 4 scrolls (0139,0814,0841,0009B), L1 + 0.5*grad3d, 4000 steps (16 ch)
   --preset r10_surfanom : 6 scrolls (+0846A,1203), pure-CT surface & anomaly weighting (--surf-anom-w 0.5)
 
 Usage:
   # Train #1 champion recipe (r7_clean)
   python train.py --preset r7_clean --out runs/r7_clean.pt
+
+  # Train Tensor-Core-aligned Lite variants (32 ch / 16 ch)
+  python train.py --preset r7_lite32 --out runs/r7_lite32.pt
+  python train.py --preset r7_lite16 --out runs/r7_lite16.pt
 
   # Train 6-scroll surface+anomaly weighted recipe (r10_v3_surfanom)
   python train.py --preset r10_surfanom --out runs/r10_v3_surfanom.pt
@@ -157,11 +163,11 @@ def train_model(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description='Train & evaluate UNet3DRestorer 2x CT upscaler')
-    ap.add_argument('--preset', choices=['r7_clean', 'r10_surfanom'], default='r7_clean')
+    ap.add_argument('--preset', choices=['r7_clean', 'r7_lite32', 'r7_lite16', 'r10_surfanom'], default='r7_clean')
     ap.add_argument('--pairs-dir', default=str(DEFAULT_PAIRS))
     ap.add_argument('--split-json', default=None)
     ap.add_argument('--scrolls', default=None)
-    ap.add_argument('--channels', type=int, default=48)
+    ap.add_argument('--channels', type=int, default=None)
     ap.add_argument('--steps', type=int, default=4000)
     ap.add_argument('--batch', type=int, default=4)
     ap.add_argument('--crop', type=int, default=48)
@@ -177,19 +183,22 @@ def main() -> None:
     ap.add_argument('--device', default='cuda:0' if torch.cuda.is_available() else 'cpu')
     args = ap.parse_args()
 
-    if args.preset == 'r7_clean':
+    if args.preset in ('r7_clean', 'r7_lite32', 'r7_lite16'):
         default_scrolls = '0139,0814,0841,0009B'
         default_split = str(META_DIR / 'region_split_4s.json')
         default_surf_w = 0.0
-        default_out = str(HERE / 'runs/r7_clean.pt')
+        default_ch = {'r7_clean': 48, 'r7_lite32': 32, 'r7_lite16': 16}[args.preset]
+        default_out = str(HERE / f'runs/{args.preset}.pt')
     else:
         default_scrolls = '0139,0814,0841,0009B,0846A,1203'
         default_split = str(META_DIR / 'region_split_6s.json')
         default_surf_w = 0.5
+        default_ch = 48
         default_out = str(HERE / 'runs/r10_v3_surfanom.pt')
 
     scrolls = (args.scrolls or default_scrolls).split(',')
     split_path = Path(args.split_json or default_split)
+    args.channels = default_ch if args.channels is None else int(args.channels)
     args.surf_anom_w = default_surf_w if args.surf_anom_w is None else float(args.surf_anom_w)
     args.use_dog = not args.no_dog
     out_path = Path(args.out or default_out)

@@ -84,3 +84,30 @@ To avoid the `>5×` sharpness bias of synthetic `2.4 µm → 9.6 µm` downscales
 ### Key Conclusions
 1. **Plain `3.30M` cuDNN `UNet3DRestorer` (`r7_clean` & `r10_v3_surfanom`) wins on both accuracy and speed:** Both beat `2×` trilinear by **`+0.025–0.026` macro AUC** (`+0.033–0.037` on core-4) at minimal inference overhead.
 2. **Why `2×` upscaling matters at `9 µm`:** Without `2×` upsampling (`0.5773` vs `0.6896` trilinear and `0.7153` `r7_clean`), a downstream 3D ink model operating on `~1`-voxel-thick `9 µm` sheets loses `>0.13` ROC-AUC compared to operating on `r7_clean`-upscaled `~4.5–4.7 µm` volumes.
+
+---
+
+## 5. Tensor-Core Aligned Lite Variants (`r7_lite32` & `r7_lite16`)
+
+In `UNet3DRestorer`, ~75% of forward FLOPs sit in the `2×`-resolution `up2` refinement block. Because the `ufsm` CUDA backend tiles output channels in `m16n8k16` MMA blocks (`16`-channel increments), **`base_ch=32`** (`2 × 16`) and **`base_ch=16`** (`1 × 16`) hit exact Tensor-Core alignment without the `3 × 16` tiling of `base_ch=48`. Both were trained identically to `r7_clean` (`4,000` steps, `507` train / `89` held-out val patches, `~5.1 min` and `~7.7 min` on RTX 5060 Ti).
+
+### A. Held-Out 89-Patch Validation (`128³ → 256³`, `ufsm fp16`)
+
+| Variant (`base_ch`) | Params / Size | `r_all` | `r_pap` | `grad_r` | `fsc_hi` | `96³` / `128³` Latency | 89-Patch Eval |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `2× Trilinear` | — | `0.8992` | `0.6932` | `0.5766` | `0.0252` | — | — |
+| **`r7_lite16` (`16`)** | `0.368M` (`1.42 MiB`) | `0.9268` | `0.7589` | `0.7208` | `0.1252` | **`16.3 ms`** / **`41.0 ms`** | **`8.1s`** |
+| **`r7_lite32` (`32`)** | `1.469M` (`5.62 MiB`) | **`0.9277`** | `0.7611` | `0.7249` | `0.1294` | **`46.6 ms`** / **`113.4 ms`** | **`14.5s`** |
+| **`r7_clean` (`48`)** | `3.303M` (`12.6 MiB`) | **`0.9277`** | **`0.7615`** | **`0.7251`** | **`0.1311`** | `119.4 ms` / `290.4 ms` | `30.2s` |
+
+Per-scroll `r_all / r_pap / grad_r / fsc_hi` (`r7_lite16` vs `r7_lite32`):
+- `0139`: `0.9607 / 0.8206 / 0.8377 / 0.2299` (`lite16`) vs `0.9612 / 0.8229 / 0.8407 / 0.2378` (`lite32`)
+- `0814`: `0.9129 / 0.7311 / 0.6669 / 0.0793` (`lite16`) vs `0.9139 / 0.7329 / 0.6713 / 0.0836` (`lite32`)
+- `0841`: `0.9339 / 0.7455 / 0.7614 / 0.1420` (`lite16`) vs `0.9343 / 0.7477 / 0.7653 / 0.1430` (`lite32`)
+- `0009B`: `0.9075 / 0.7503 / 0.6447 / 0.0730` (`lite16`) vs `0.9090 / 0.7526 / 0.6497 / 0.0772` (`lite32`)
+
+### B. Zero-Shot Downstream Ink Hot-Swap (`r7_lite16`)
+Hot-swapping `r7_clean.pt → r7_lite16.pt` at inference time on the `r7_clean`-fine-tuned downstream 3D ink model (**zero retraining**) preserves virtually all downstream accuracy across the 8 real native `8.64–9.366 µm` scrolls:
+- **8-Scroll Macro AUC:** **`0.7146`** (`-0.0007` vs `r7_clean` `0.7153`, **`+0.0250`** vs `2×` trilinear `0.6896`)
+- **Core-4 / Unseen-4 / Min Scroll:** `0.7323` (`-0.0067`) / **`0.6969`** (`+0.0052` over `r7_clean` `0.6917`) / **`0.5931`** (`+0.0061` over `r7_clean` `0.5870`)
+- **`PHerc0139` Judge (`n=1,370`):** `0.6645` (`-0.0039` vs `0.6684`, `+0.0170` over trilinear `0.6475`)
