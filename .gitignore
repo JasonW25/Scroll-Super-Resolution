@@ -1,6 +1,8 @@
 data/raw_patches/
 data/pairs/
 runs/
+build/
+*.so
 __pycache__/
 *.part
 *.pyc

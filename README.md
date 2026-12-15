@@ -39,6 +39,10 @@ All three columns share one contrast window. 0009B is one of r7_clean's training
 ### 1. Install
 ```bash
 pip install -r requirements.txt
+
+# Optional: build the standalone C/CUDA Tensor-Core backend (zero PyTorch runtime overhead)
+# Builds multi-arch fatbin for RTX 30xx/40xx (sm_80/86/89) + RTX 50xx Blackwell (sm_120a MXFP8)
+make
 ```
 
 ### 2. Run Inference (`upscale.py`)
@@ -46,6 +50,11 @@ pip install -r requirements.txt
 **Upscale a `.npy`, `.npz`, `.tif`/`.tiff`, or `.zarr` volume (`2×`):**
 ```bash
 python upscale.py --input chunk.npy --output chunk_2x.npy
+
+# Using the standalone ufsm-derived CUDA Tensor-Core backend (30xx/40xx/50xx)
+python upscale.py --input chunk.npy --backend ufsm --output chunk_2x.npy
+# On RTX 50-series Blackwell (sm_120a, CUDA >= 12.8), optionally enable MXFP8:
+python upscale.py --input chunk.npy --backend ufsm --ufsm-prec mxfp8 --output chunk_2x.npy
 
 # Using the 6-scroll surface+anomaly checkpoint on a Zarr ROI -> uint8 TIFF
 python upscale.py --input scroll.zarr --roi 1000:1128,2000:2128,2000:2128 \
@@ -115,6 +124,17 @@ Evaluated with a separate downstream 3D ink detection model fine-tuned identical
 - **8-scroll native benchmark (6k-step `gambiarra`, `--ctx 2`):** `r7_clean` **`0.6796`** macro AUC (`+0.0423` over trilinear `0.6373`, `+0.09–0.11` on `0841`, `0139`, `0306B`).
 - **Held-out voxel/spectral metrics (4-scroll region split):** `r_all = 0.9277` (vs `0.8992` trilinear), `r_pap = 0.7615` (vs `0.6932`), `grad_r = 0.7251` (vs `0.5766`), Hann-windowed sub-Nyquist `fsc_hi = 0.1310` (vs `0.0252`).
 
+### 3. Inference Speed, VRAM & Parity (RTX 5060 Ti 16 GB, `weights/r7_clean.pt`)
+Multi-arch fatbin supports RTX 30xx/40xx/A100/L4 (`sm_80`/`sm_86`/`sm_89`) and RTX 50xx Blackwell (`sm_120a`):
+
+| Backend / Precision | `96³ → 192³` Time / VRAM | `128³ → 256³` Time / VRAM | Corr vs FP32 | Held-out `r_all / fsc_hi` (89 patches) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`ufsm fp16`** (`--backend ufsm`, `auto`) | **`119.4 ms`** (`7.41 MVox/s`) / **`~1.59 GB`** | **`290.4 ms`** (`7.22 MVox/s`) / **`~3.71 GB`** | **`1.000000`** | **`0.9277 / 0.1311`** (`30.2s` total) |
+| **`ufsm bf16`** (`--ufsm-prec bf16`) | `119.6 ms` / `~1.59 GB` | `290.2 ms` / `~3.71 GB` | `1.000000` | `0.9277 / 0.1310` |
+| `ufsm mxfp8` (`--ufsm-prec mxfp8`, `sm_120a`) | `204.7 ms` / `~1.59 GB` | `491.5 ms` / `~3.71 GB` | `0.999991` | `0.9277 / 0.1309` |
+| PyTorch `bf16` (`--compile`, post-warmup) | `148.8 ms` (`5.94 MVox/s`) / `4.93 GB` res | — | `0.999994` | — |
+| PyTorch `bf16` (eager default) | `278.6 ms` (`3.18 MVox/s`) / `8.32 GB` res | **OOM** (`>15.5 GB` single-pass) | `0.999993` | `0.9277 / 0.1310` (`139.4s` 2-slab) |
+
 ---
 
 ## Experiment Docs (`docs/`)
@@ -123,4 +143,4 @@ Evaluated with a separate downstream 3D ink detection model fine-tuned identical
 - [`docs/03_upscaler_experiments_and_ablations.md`](docs/03_upscaler_experiments_and_ablations.md) — Full `r1–r10` ablations, bug fixes, architecture comparisons, and real-native results
 
 ## License & Credits
-Code: MIT (`LICENSE`). CT volumes and labels come from the [Vesuvius Challenge](https://scrollprize.org/) open-data bucket; please follow their data terms and cite them.
+Code: MIT (`LICENSE`). Optional C/CUDA Tensor-Core forward kernels (`csrc/ufsm_upscaler.cu`) are adapted from [`SuperOptimizer/ufsm`](https://github.com/SuperOptimizer/ufsm) (MIT License). CT volumes and labels come from the [Vesuvius Challenge](https://scrollprize.org/) open-data bucket; please follow their data terms and cite them.

@@ -30,7 +30,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from upscaler import build_input, dog_sharpen, load_upscaler
+from upscaler import UfsmUpscaler, build_input, dog_sharpen, load_upscaler
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CKPT = HERE / 'weights/r7_clean.pt'
@@ -53,7 +53,7 @@ def _tile_starts(length: int, tile: int, stride: int) -> list[int]:
 @torch.no_grad()
 def upscale_crop(
     ct_crop: np.ndarray | torch.Tensor,
-    model: torch.nn.Module,
+    model: torch.nn.Module | UfsmUpscaler,
     use_dog: bool = True,
     ctx_crop: np.ndarray | torch.Tensor | None = None,
     stats_mask_nonzero: bool = False,
@@ -66,6 +66,27 @@ def upscale_crop(
     and center-cropped back to (128, 128, 128) to eliminate G_5.0 DoG replicate-pad edge effects.
     """
     is_np = not torch.is_tensor(ct_crop)
+    if isinstance(model, UfsmUpscaler):
+        x_np = ct_crop.detach().cpu().numpy().astype(np.float32) if not is_np else np.asarray(ct_crop, dtype=np.float32)
+        if stats_mask_nonzero and (x_np > 0).sum() > 1000:
+            fg = x_np[x_np > 0]
+            mu, sd = float(fg.mean()), float(max(fg.std(), 1e-6))
+        else:
+            mu, sd = float(x_np.mean()), float(max(x_np.std(), 1e-6))
+        if ctx_crop is not None:
+            xc_np = ctx_crop.detach().cpu().numpy().astype(np.float32) if torch.is_tensor(ctx_crop) else np.asarray(ctx_crop, dtype=np.float32)
+            pad = (xc_np.shape[-1] - x_np.shape[-1]) // 2
+            z_in = (xc_np - mu) / sd
+        else:
+            pad = 0
+            z_in = (x_np - mu) / sd
+        y_np = model.forward_z(z_in)
+        if pad > 0:
+            p2 = 2 * pad
+            y_np = y_np[p2:-p2, p2:-p2, p2:-p2]
+        out_np = (y_np * sd + mu).astype(np.float32)
+        return out_np if is_np else torch.from_numpy(out_np).to(ct_crop.device)
+
     if device is None:
         device = next(model.parameters()).device
 
@@ -107,6 +128,8 @@ def upscale_volume(
     two_channel: bool = False,
     out_dtype: str = 'float32',
     compile_model: bool = False,
+    backend: str = 'torch',
+    ufsm_prec: str = 'auto',
     device: str | None = None,
     quiet: bool = False,
 ) -> np.ndarray:
@@ -139,12 +162,20 @@ def upscale_volume(
 
     scale = 1
     model, use_dog = None, True
+    ufsm_runner: UfsmUpscaler | None = None
     if mode == 'unet':
         if not ckpt_path:
             raise ValueError('ckpt_path is required when mode="unet"')
-        model, cfg = load_upscaler(ckpt_path, device=dev, compile_model=compile_model and dev.type == 'cuda')
-        scale = int(cfg.get('scale', 2))
-        use_dog = bool(cfg.get('use_dog', True))
+        if backend == 'ufsm':
+            ufsm_runner = UfsmUpscaler(ckpt_path, device=device, prec=ufsm_prec)
+            scale = ufsm_runner.scale
+            use_dog = ufsm_runner.use_dog
+            if not quiet:
+                print(f'[ufsm] {ufsm_runner.info}', flush=True)
+        else:
+            model, cfg = load_upscaler(ckpt_path, device=dev, compile_model=compile_model and dev.type == 'cuda')
+            scale = int(cfg.get('scale', 2))
+            use_dog = bool(cfg.get('use_dog', True))
 
     pad_d = max(0, tile - d)
     pad_h = max(0, tile - h)
@@ -173,14 +204,18 @@ def upscale_volume(
     for z0 in zs:
         for y0 in ys:
             for x0 in xs:
-                patch = torch.from_numpy(vz_pad[z0:z0 + tile, y0:y0 + tile, x0:x0 + tile]).to(dev)
-                if mode == 'dog':
-                    pred = dog_sharpen(patch, normalize=False)
+                tile_np = vz_pad[z0:z0 + tile, y0:y0 + tile, x0:x0 + tile]
+                if mode == 'unet' and ufsm_runner is not None:
+                    pred_np = ufsm_runner.forward_z(tile_np)
                 else:
-                    inp = build_input(patch, use_dog=use_dog)[None]
-                    with torch.amp.autocast('cuda', enabled=use_amp, dtype=torch.bfloat16):
-                        pred = model(inp)[0, 0].float()
-                pred_np = pred.cpu().numpy()
+                    patch = torch.from_numpy(tile_np).to(dev)
+                    if mode == 'dog':
+                        pred = dog_sharpen(patch, normalize=False)
+                    else:
+                        inp = build_input(patch, use_dog=use_dog)[None]
+                        with torch.amp.autocast('cuda', enabled=use_amp, dtype=torch.bfloat16):
+                            pred = model(inp)[0, 0].float()
+                    pred_np = pred.cpu().numpy()
                 oz, oy, ox = z0 * scale, y0 * scale, x0 * scale
                 ot = tile * scale
                 out_acc[oz:oz + ot, oy:oy + ot, ox:ox + ot] += pred_np * win
@@ -282,7 +317,10 @@ def main() -> None:
     ap.add_argument('--overlap', type=int, default=24, help='Tile overlap in input voxels')
     ap.add_argument('--two-channel', action='store_true', help='Save [trilinear_z, upscaled_z] float32')
     ap.add_argument('--out-dtype', choices=['float32', 'float16', 'uint8', 'uint16'], default='float32')
-    ap.add_argument('--compile', action='store_true', help='Use torch.compile on CUDA')
+    ap.add_argument('--compile', action='store_true', help='Use torch.compile on CUDA (torch backend)')
+    ap.add_argument('--backend', choices=['torch', 'ufsm'], default='torch', help='Inference backend')
+    ap.add_argument('--ufsm-prec', choices=['auto', 'fp16', 'bf16', 'mxfp8', 'fp32'], default='auto',
+                    help='Precision for --backend ufsm (mxfp8 requires RTX 50-series sm_120a)')
     ap.add_argument('--device', default='cuda:0' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--quiet', action='store_true')
     args = ap.parse_args()
@@ -300,6 +338,8 @@ def main() -> None:
         two_channel=args.two_channel,
         out_dtype=args.out_dtype,
         compile_model=args.compile,
+        backend=args.backend,
+        ufsm_prec=args.ufsm_prec,
         device=args.device,
         quiet=args.quiet,
     )
