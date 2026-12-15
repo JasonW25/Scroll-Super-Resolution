@@ -145,3 +145,28 @@ class UfsmUpscaler:
 
     def __del__(self) -> None:
         self.close()
+
+
+def try_create_ufsm(
+    ckpt_path: str | Path,
+    device: str | torch.device | int = 'cuda:0',
+    prec: str = 'auto',
+) -> UfsmUpscaler | None:
+    """Return an initialized, smoke-tested UfsmUpscaler if compatible, else None."""
+    if not _LIB_PATH.exists() or not torch.cuda.is_available():
+        return None
+    dev = torch.device(f'cuda:{device}') if isinstance(device, int) else torch.device(device)
+    if dev.type != 'cuda':
+        return None
+    dev_idx = dev.index if dev.index is not None else torch.cuda.current_device()
+    try:
+        maj, _ = torch.cuda.get_device_capability(dev_idx)
+        if maj < 8:
+            return None
+        if prec == 'mxfp8' and maj < 12:
+            return None
+        runner = UfsmUpscaler(ckpt_path, device=dev_idx, prec=prec)
+        _ = runner.forward_z(np.zeros((4, 4, 4), dtype=np.float32))
+        return runner
+    except Exception:
+        return None

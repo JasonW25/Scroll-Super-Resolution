@@ -14,7 +14,7 @@ from .model import (
     load_upscaler,
     pure_ct_surf_anom_weights,
 )
-from .ufsm_backend import UfsmUpscaler
+from .ufsm_backend import UfsmUpscaler, try_create_ufsm
 
 __all__ = [
     'DOG_COEFS',
@@ -23,6 +23,7 @@ __all__ = [
     'DoGSharpen',
     'UNet3DRestorer',
     'UfsmUpscaler',
+    'try_create_ufsm',
     'blur3d',
     'blur3d_batch',
     'build_input',

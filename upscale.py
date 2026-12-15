@@ -2,14 +2,14 @@
 """Seam-free 3D 2x super-resolution & sharpening inference for native ~8.6-9.4 um CT volumes.
 
 Supports:
-  - mode='unet'      : 2x super-resolution using UNet3DRestorer (default: weights/r7_clean.pt)
+  - mode='unet'      : 2x super-resolution using UNet3DRestorer (default: weights/r7_lite16.pt, auto ufsm CUDA)
   - mode='dog'       : 1x pure-math 5-term Spatial DoG inverse filter (zero model weights)
   - mode='trilinear' : 2x trilinear interpolation baseline
   - Crop + context halo mode (`upscale_crop`): e.g. 68^3 native -> 136^3 -> central 128^3
   - Volume sliding-window mode (`upscale_volume`): 3D Hann-windowed overlap-add for .npy/.npz/.tif/.zarr
 
 Examples:
-  # Upscale a 3D .npy or .tif volume with default champion weights/r7_clean.pt
+  # Upscale a 3D .npy or .tif volume with default weights/r7_lite16.pt (auto ufsm if built)
   python upscale.py --input chunk.npy --output chunk_2x.npy
 
   # Upscale a Zarr sub-volume (z0:z1,y0:y1,x0:x1) to uint8 TIFF using r10_v3_surfanom.pt
@@ -30,10 +30,10 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from upscaler import UfsmUpscaler, build_input, dog_sharpen, load_upscaler
+from upscaler import UfsmUpscaler, build_input, dog_sharpen, load_upscaler, try_create_ufsm
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CKPT = HERE / 'weights/r7_clean.pt'
+DEFAULT_CKPT = HERE / 'weights/r7_lite16.pt'
 
 
 def _hann_window_3d(tile: int, device: torch.device | str) -> torch.Tensor:
@@ -128,7 +128,7 @@ def upscale_volume(
     two_channel: bool = False,
     out_dtype: str = 'float32',
     compile_model: bool = False,
-    backend: str = 'torch',
+    backend: str = 'auto',
     ufsm_prec: str = 'auto',
     device: str | None = None,
     quiet: bool = False,
@@ -166,8 +166,13 @@ def upscale_volume(
     if mode == 'unet':
         if not ckpt_path:
             raise ValueError('ckpt_path is required when mode="unet"')
+        if backend not in ('auto', 'ufsm', 'torch'):
+            raise ValueError(f'Unknown backend {backend!r}; choose from auto, ufsm, torch')
         if backend == 'ufsm':
             ufsm_runner = UfsmUpscaler(ckpt_path, device=device, prec=ufsm_prec)
+        elif backend == 'auto' and dev.type == 'cuda' and (tile & 3) == 0:
+            ufsm_runner = try_create_ufsm(ckpt_path, device=dev, prec=ufsm_prec)
+        if ufsm_runner is not None:
             scale = ufsm_runner.scale
             use_dog = ufsm_runner.use_dog
             if not quiet:
@@ -176,6 +181,8 @@ def upscale_volume(
             model, cfg = load_upscaler(ckpt_path, device=dev, compile_model=compile_model and dev.type == 'cuda')
             scale = int(cfg.get('scale', 2))
             use_dog = bool(cfg.get('use_dog', True))
+            if not quiet:
+                print(f'[torch] {Path(ckpt_path).name} on {dev}', flush=True)
 
     pad_d = max(0, tile - d)
     pad_h = max(0, tile - h)
@@ -201,30 +208,34 @@ def upscale_volume(
     t0 = time.time()
     use_amp = dev.type == 'cuda'
 
-    for z0 in zs:
-        for y0 in ys:
-            for x0 in xs:
-                tile_np = vz_pad[z0:z0 + tile, y0:y0 + tile, x0:x0 + tile]
-                if mode == 'unet' and ufsm_runner is not None:
-                    pred_np = ufsm_runner.forward_z(tile_np)
-                else:
-                    patch = torch.from_numpy(tile_np).to(dev)
-                    if mode == 'dog':
-                        pred = dog_sharpen(patch, normalize=False)
+    try:
+        for z0 in zs:
+            for y0 in ys:
+                for x0 in xs:
+                    tile_np = vz_pad[z0:z0 + tile, y0:y0 + tile, x0:x0 + tile]
+                    if mode == 'unet' and ufsm_runner is not None:
+                        pred_np = ufsm_runner.forward_z(tile_np)
                     else:
-                        inp = build_input(patch, use_dog=use_dog)[None]
-                        with torch.amp.autocast('cuda', enabled=use_amp, dtype=torch.bfloat16):
-                            pred = model(inp)[0, 0].float()
-                    pred_np = pred.cpu().numpy()
-                oz, oy, ox = z0 * scale, y0 * scale, x0 * scale
-                ot = tile * scale
-                out_acc[oz:oz + ot, oy:oy + ot, ox:ox + ot] += pred_np * win
-                w_acc[oz:oz + ot, oy:oy + ot, ox:ox + ot] += win
-                done_tiles += 1
-                if not quiet and (done_tiles == total_tiles or done_tiles % max(1, total_tiles // 5) == 0):
-                    dt = max(time.time() - t0, 1e-6)
-                    mvox = (done_tiles * (tile ** 3)) / 1e6 / dt
-                    print(f'  [{mode}] tile {done_tiles}/{total_tiles} ({mvox:.2f} in-MVox/s)', flush=True)
+                        patch = torch.from_numpy(tile_np).to(dev)
+                        if mode == 'dog':
+                            pred = dog_sharpen(patch, normalize=False)
+                        else:
+                            inp = build_input(patch, use_dog=use_dog)[None]
+                            with torch.amp.autocast('cuda', enabled=use_amp, dtype=torch.bfloat16):
+                                pred = model(inp)[0, 0].float()
+                        pred_np = pred.cpu().numpy()
+                    oz, oy, ox = z0 * scale, y0 * scale, x0 * scale
+                    ot = tile * scale
+                    out_acc[oz:oz + ot, oy:oy + ot, ox:ox + ot] += pred_np * win
+                    w_acc[oz:oz + ot, oy:oy + ot, ox:ox + ot] += win
+                    done_tiles += 1
+                    if not quiet and (done_tiles == total_tiles or done_tiles % max(1, total_tiles // 5) == 0):
+                        dt = max(time.time() - t0, 1e-6)
+                        mvox = (done_tiles * (tile ** 3)) / 1e6 / dt
+                        print(f'  [{mode}] tile {done_tiles}/{total_tiles} ({mvox:.2f} in-MVox/s)', flush=True)
+    finally:
+        if ufsm_runner is not None:
+            ufsm_runner.close()
 
     restored_z = (out_acc / np.maximum(w_acc, 1e-6))[:d * scale, :h * scale, :w * scale]
     restored_z = (restored_z - restored_z.mean()) / max(float(restored_z.std()), 1e-6)
@@ -318,7 +329,8 @@ def main() -> None:
     ap.add_argument('--two-channel', action='store_true', help='Save [trilinear_z, upscaled_z] float32')
     ap.add_argument('--out-dtype', choices=['float32', 'float16', 'uint8', 'uint16'], default='float32')
     ap.add_argument('--compile', action='store_true', help='Use torch.compile on CUDA (torch backend)')
-    ap.add_argument('--backend', choices=['torch', 'ufsm'], default='torch', help='Inference backend')
+    ap.add_argument('--backend', choices=['auto', 'ufsm', 'torch'], default='auto',
+                    help='Inference backend (auto uses ufsm if built & compatible, else torch)')
     ap.add_argument('--ufsm-prec', choices=['auto', 'fp16', 'bf16', 'mxfp8', 'fp32'], default='auto',
                     help='Precision for --backend ufsm (mxfp8 requires RTX 50-series sm_120a)')
     ap.add_argument('--device', default='cuda:0' if torch.cuda.is_available() else 'cpu')

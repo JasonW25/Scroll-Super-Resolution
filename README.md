@@ -18,10 +18,10 @@ All four checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-c
 
 | Checkpoint | Params / Size | Training Data | Loss | Best Use Case |
 | :--- | :---: | :--- | :--- | :--- |
-| **`weights/r7_clean.pt`** *(Recommended default)* | `3.303M` (`12.6 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`; 507 train / 89 val) | `L1 + 0.5 * grad3d` | **#1 overall** across held-out scrolls (`0.7153` 8-scroll macro AUC; `0.6684` held-out `0139` judge) |
+| **`weights/r7_clean.pt`** *(Max-accuracy 48-ch)* | `3.303M` (`12.6 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`; 507 train / 89 val) | `L1 + 0.5 * grad3d` | **#1 overall** across held-out scrolls (`0.7153` 8-scroll macro AUC; `0.6684` held-out `0139` judge) |
 | **`weights/r10_v3_surfanom.pt`** | `3.303M` (`12.6 MiB`) | 6 scrolls (`+0846A, +1203`; 758 train / 134 val) | Surface-gradient + papyrus-anomaly weighted `L1 + 0.5 * grad3d` | **#1 on core 4 scrolls** (`0.7422` vs `0.7390`), `#2` overall (`0.7143`) |
 | **`weights/r7_lite32.pt`** *(Balanced Lite)* | `1.469M` (`5.62 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Ties `r7_clean` voxel metrics** (`0.9277` `r_all`, `0.1294` `fsc_hi`) at **`2.56×` faster** `ufsm` (`46.6 ms` `96³`, `~1.07 GB` VRAM) |
-| **`weights/r7_lite16.pt`** *(Ultra-Lite)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Maximum speed & low VRAM** (**`16.3 ms`** `96³` / `54.3 MVox/s` in `ufsm`, `~558 MiB` VRAM; **`0.7146`** 8-scroll macro AUC even zero-shot) |
+| **`weights/r7_lite16.pt`** *(Default in `upscale.py`)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Maximum speed & low VRAM** (**`16.3 ms`** `96³` / `54.3 MVox/s` in `ufsm`, `~558 MiB` VRAM; **`0.7146`** 8-scroll macro AUC even zero-shot) |
 
 ---
 
@@ -51,12 +51,12 @@ make
 
 **Upscale a `.npy`, `.npz`, `.tif`/`.tiff`, or `.zarr` volume (`2×`):**
 ```bash
+# Defaults to weights/r7_lite16.pt and auto-uses ufsm (fp16) if built & CUDA sm_80+ compatible (else PyTorch)
 python upscale.py --input chunk.npy --output chunk_2x.npy
 
-# Using the standalone ufsm-derived CUDA Tensor-Core backend (30xx/40xx/50xx)
-python upscale.py --input chunk.npy --backend ufsm --output chunk_2x.npy
-# Ultra-Lite 16-ch model with ufsm (~16 ms per 96^3 tile, ~558 MiB VRAM on RTX 5060 Ti)
-python upscale.py --input chunk.npy --ckpt weights/r7_lite16.pt --backend ufsm --output chunk_2x.npy
+# Use the full 48-ch model or force PyTorch backend
+python upscale.py --input chunk.npy --ckpt weights/r7_clean.pt --output chunk_2x.npy
+python upscale.py --input chunk.npy --backend torch --output chunk_2x.npy
 # On RTX 50-series Blackwell (sm_120a, CUDA >= 12.8), optionally enable MXFP8:
 python upscale.py --input chunk.npy --backend ufsm --ufsm-prec mxfp8 --output chunk_2x.npy
 

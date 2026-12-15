@@ -150,12 +150,13 @@ class ConvBlock3D(nn.Module):
     def __init__(self, c_in: int, c_out: int, res: bool = False):
         super().__init__()
         self.res = res
+        g = next(g for g in range(min(8, c_out), 0, -1) if c_out % g == 0)
         self.block = nn.Sequential(
             nn.Conv3d(c_in, c_out, 3, padding=1),
-            nn.GroupNorm(min(8, c_out), c_out),
+            nn.GroupNorm(g, c_out),
             nn.SiLU(inplace=True),
             nn.Conv3d(c_out, c_out, 3, padding=1),
-            nn.GroupNorm(min(8, c_out), c_out),
+            nn.GroupNorm(g, c_out),
             nn.SiLU(inplace=True),
         )
         if res:

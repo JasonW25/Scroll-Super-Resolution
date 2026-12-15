@@ -55,6 +55,11 @@ enum {
 
 static inline unsigned nblk(size_t n, unsigned b) { return (unsigned)((n + b - 1) / b); }
 static inline int pad_up(int v, int a) { return ((v + a - 1) / a) * a; }
+static inline int gn_groups(int c) {
+    for (int g = (GN_G < c ? GN_G : c); g > 1; g--)
+        if (c % g == 0) return g;
+    return 1;
+}
 
 /* ---------------- Device conversion & MMA primitives (ufsm) ---------------- */
 
@@ -938,7 +943,7 @@ static int alloc_conv(conv_weights_d &cw, const float *&ptr, int co, int ci, int
 
 static int alloc_gn(gn_weights_d &gw, const float *&ptr, int c, char *err, int elen) {
     gw.c = c;
-    gw.G = GN_G < c ? GN_G : c;
+    gw.G = gn_groups(c);
     CK_RET(cudaMalloc(&gw.gamma, c * sizeof(float)), err, elen);
     CK_RET(cudaMemcpy(gw.gamma, ptr, c * sizeof(float), cudaMemcpyHostToDevice), err, elen);
     ptr += c;
@@ -1027,7 +1032,7 @@ static int ensure_workspace(ufsm_up_handle *h, int D, int H, int W, char *err, i
 
 static void launch_conv(ufsm_up_handle *h, const void *x, const conv_weights_d &cw, void *y, int D, int H, int W,
                         gn_desc gp, int gn_slot, conv_split_t sp) {
-    int Go = (gn_slot >= 0) ? (GN_G < cw.co ? GN_G : cw.co) : 0;
+    int Go = (gn_slot >= 0) ? gn_groups(cw.co) : 0;
     double *osum = (gn_slot >= 0) ? h->d_sums : nullptr;
     if (osum) cudaMemsetAsync(osum, 0, (size_t)2 * Go * sizeof(double));
 
