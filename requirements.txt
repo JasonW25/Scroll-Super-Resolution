@@ -1,0 +1,6 @@
+torch>=2.3
+numpy
+scipy
+requests
+zarr>=2.16
+tifffile

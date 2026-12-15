@@ -1,0 +1,115 @@
+# Vesuvius Scroll 2× 3D CT Upscaler (`~9 µm → ~4.5–4.7 µm`)
+
+Self-contained PyTorch implementation, pretrained weights, training pipeline, and experiment notes for **2× 3D super-resolution of native `8.64–9.366 µm` (1.2 m / 113–116 keV) Herculaneum scroll CT scans** toward `2.4 µm`-calibrated (`σ_t = 0.57` output voxels) sub-Nyquist papyrus detail.
+
+---
+
+## Why This Exists
+
+1. **Standard `4×` / `2×` block-averages are 3.8–5.3× too sharp:** Comparing real `1.2 m / 113 keV` overview scans (`PHerc0139`, `0814`, `0841`) against their `0.2 m / 77–78 keV` `2.4 µm` counterparts shows that synthetic block-averages retain `3.7–5.3×` more high-frequency power than real native scans.
+2. **1.2 m Fresnel phase-contrast overshoot:** In the `0.08–0.18` cy/vx mid-band (papyrus sheet/gap scale), native `1.2 m` scans have *excess* amplitude (`W_opt = 0.84–0.90`), while real structural signal survives up to `~0.40` cy/vx (`FSC = 0.60–0.88`). Naive sharpening/deconvolution boosts the mid-band phase halo and degrades correlation.
+3. **2× sub-voxel super-resolution helps downstream ink & sheet models:** On native `9 µm` scans, a papyrus/ink layer is only `~1` voxel thick. Upscaling `2×` with a 5-term DoG inverse-filter stem + 3D U-Net (`3.30M` params) recovers genuine sub-Nyquist structure (`Hann FSC > 0.5 cy/vx`) and substantially improves downstream 3D ink detection over `2×` trilinear interpolation and pure `9 µm` native baselines.
+
+---
+
+## Shipped Checkpoints (`weights/`)
+
+Both checkpoints share the exact same fast `3.303M`-parameter 3-level `UNet3DRestorer` architecture (`base_ch=48`, 2-channel `[z, DoG(z)]` input, `head='tri'`):
+
+| Checkpoint | Training Data | Loss | Best Use Case |
+| :--- | :--- | :--- | :--- |
+| **`weights/r7_clean.pt`** *(Recommended default)* | 4 scrolls (`0139, 0814, 0841, 0009B`; 507 train / 89 val patches) | `L1 + 0.5 * grad3d` | **#1 overall** across held-out scrolls (`0.7153` 8-scroll macro AUC; `0.6684` held-out `0139` judge) |
+| **`weights/r10_v3_surfanom.pt`** | 6 scrolls (`+0846A, +1203`; 758 train / 134 val patches) | Surface-gradient + papyrus-anomaly weighted `L1 + 0.5 * grad3d` | **#1 on core 4 scrolls** (`0.7422` vs `0.7390`), `#2` overall (`0.7143`) |
+
+---
+
+## Quick Start
+
+### 1. Install
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Run Inference (`upscale.py`)
+
+**Upscale a `.npy`, `.npz`, `.tif`/`.tiff`, or `.zarr` volume (`2×`):**
+```bash
+python upscale.py --input chunk.npy --output chunk_2x.npy
+
+# Using the 6-scroll surface+anomaly checkpoint on a Zarr ROI -> uint8 TIFF
+python upscale.py --input scroll.zarr --roi 1000:1128,2000:2128,2000:2128 \
+  --ckpt weights/r10_v3_surfanom.pt --out-dtype uint8 --output chunk_2x.tif
+
+# Output 2 channels [trilinear_z, upscaled_z] for downstream networks
+python upscale.py --input chunk.npy --two-channel --output chunk_2ch.npy
+
+# Pure-math 1x 5-term DoG sharpening (zero model weights)
+python upscale.py --input chunk.npy --mode dog --output chunk_1x_dog.npy
+```
+
+**Python API (Volume & Context-Halo Crop Modes):**
+```python
+from upscale import upscale_volume, upscale_crop
+from upscaler import load_upscaler
+
+# 1. Seam-free 3D Hann-tiled volume upscaling
+vol_2x = upscale_volume(vol_np, ckpt_path="weights/r7_clean.pt", tile=96, overlap=24)
+
+# 2. Crop + context halo mode (68^3 native -> 136^3 -> central 128^3, avoids DoG edge error)
+model, cfg = load_upscaler("weights/r7_clean.pt", device="cuda:0")
+out_128 = upscale_crop(ct_64, model, use_dog=True, ctx_crop=ct_68)
+```
+
+---
+
+## Reproducing Training (`prepare_pairs.py` + `train.py`)
+
+1. **Download & register PSF-matched pairs from Vesuvius S3** (uses `data/meta/`):
+```bash
+# 4-scroll set for r7_clean (~15 GB raw + ~16 GB cached 256^3 fp16 pairs)
+python prepare_pairs.py --scrolls 0139,0814,0841,0009B --sigma-t 0.57
+
+# Full 6-scroll set for r10_v3_surfanom (1203 strictly z-capped < 0.66 * D)
+python prepare_pairs.py --scrolls 0139,0814,0841,0009B,0846A,1203 --sigma-t 0.57
+```
+
+2. **Train from scratch (`4,000` steps, `torch.compile + bf16`, ~40 min on RTX 3060 / ~20 min on RTX 5060 Ti):**
+```bash
+# Reproduce weights/r7_clean.pt
+python train.py --preset r7_clean --out runs/r7_clean.pt
+
+# Reproduce weights/r10_v3_surfanom.pt
+python train.py --preset r10_surfanom --out runs/r10_v3_surfanom.pt
+
+# Evaluate an existing checkpoint on the held-out region split
+python train.py --preset r7_clean --eval-only weights/r7_clean.pt
+```
+
+---
+
+## Benchmark Summary
+
+### 1. Real-Native `8.64–9.366 µm` 8-Scroll Downstream Ink Evaluation (`1,000`-step fine-tunes)
+Evaluated with a separate downstream 3D ink detection model fine-tuned identically on real native `8.64–9.366 µm` scans across 8 scrolls (`4` seen + `4` unseen) and a clean `1,370`-window `PHerc0139` test set:
+
+| Upscaler | Macro AUC (8 scrolls) | Core-4 AUC | Unseen-4 AUC | Min Scroll AUC | `PHerc0139` Judge |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`r7_clean` (4s UNet)** | **`0.7153`** | `0.7390` | **`0.6917`** | **`0.5870`** | **`0.6684`** |
+| **`r10_v3_surfanom` (6s UNet)** | **`0.7143`** | **`0.7422`** | `0.6864` | `0.5791` | `0.6613` |
+| `2×` Trilinear baseline | `0.6896` | `0.7056` | `0.6736` | `0.5787` | `0.6475` |
+| Native `9 µm` (no `2×` upsampling) | `0.5773` | `0.6233` | `0.5313` | `0.4783` | `0.5496` |
+
+### 2. Public `gambiarra` Judge L (`--ctx 2`, 2 seeds) & Voxel/Spectral Metrics
+- **Public `gambiarra` Judge L (`PHerc0139`, 2 seeds):** `r7_clean` **`0.7282`** vs `r10_v3_surfanom` **`0.7275`** vs `rst68` (`8.8M` 3D Restormer) `0.7227` vs `2×` trilinear `0.6864`.
+- **8-scroll native benchmark (6k-step `gambiarra`, `--ctx 2`):** `r7_clean` **`0.6796`** macro AUC (`+0.0423` over trilinear `0.6373`, `+0.09–0.11` on `0841`, `0139`, `0306B`).
+- **Held-out voxel/spectral metrics (4-scroll region split):** `r_all = 0.9277` (vs `0.8992` trilinear), `r_pap = 0.7615` (vs `0.6932`), `grad_r = 0.7251` (vs `0.5766`), Hann-windowed sub-Nyquist `fsc_hi = 0.1310` (vs `0.0252`).
+
+---
+
+## Experiment Docs (`docs/`)
+- [`docs/01_downscaling_psf_study.md`](docs/01_downscaling_psf_study.md) — `2.4 µm → ~9.4 µm` PSF calibration study
+- [`docs/02_sharpening_and_1x_2x_sr.md`](docs/02_sharpening_and_1x_2x_sr.md) — FSC/Wiener physics, 5-term DoG filter, and 1×/2× restoration
+- [`docs/03_upscaler_experiments_and_ablations.md`](docs/03_upscaler_experiments_and_ablations.md) — Full `r1–r10` ablations, bug fixes, architecture comparisons, and real-native results
+
+## License & Credits
+Code: MIT (`LICENSE`). CT volumes and labels come from the [Vesuvius Challenge](https://scrollprize.org/) open-data bucket; please follow their data terms and cite them.

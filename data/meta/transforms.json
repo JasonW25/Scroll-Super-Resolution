@@ -1,0 +1,223 @@
+{
+  "0139": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0139/volumes/20260102150214-2.399um-0.2m-78keV-masked.zarr/0/",
+    "coarse_um": 9.362,
+    "fine_um": 2.399,
+    "coarse_shape": [
+      20974,
+      6621,
+      6621
+    ],
+    "fine_shape": [
+      76953,
+      26511,
+      26511
+    ],
+    "transformation_matrix": [
+      [
+        -0.25693257557787896,
+        -0.009821996036116065,
+        0.00277797482155761,
+        6680.130891981582
+      ],
+      [
+        0.00980728396579931,
+        -0.2569443285740256,
+        -0.0014022618095395009,
+        6691.56194239951
+      ],
+      [
+        0.002829475473804913,
+        -0.0012952030091215418,
+        0.25711642044224525,
+        622.3665747119849
+      ]
+    ]
+  },
+  "0814": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0814/volumes/20250804134230-9.362um-1.2m-113keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0814/volumes/20260309142202-2.399um-0.2m-78keV-masked.zarr/0/",
+    "coarse_um": 9.362,
+    "fine_um": 2.399,
+    "coarse_shape": [
+      19390,
+      5784,
+      5784
+    ],
+    "fine_shape": [
+      74568,
+      23891,
+      23891
+    ],
+    "transformation_matrix": [
+      [
+        -0.2564444246895028,
+        -0.01713527684296301,
+        0.0030927753007112483,
+        6198.687466150977
+      ],
+      [
+        0.017173011718397864,
+        -0.2564876561873233,
+        -0.002821759318109067,
+        6172.932684824052
+      ],
+      [
+        0.0033394085608666503,
+        -0.002698792382138354,
+        0.257034012110966,
+        203.44859383380958
+      ]
+    ]
+  },
+  "0841": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0841/volumes/20250821151531-9.366um-1.2m-113keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0841/volumes/20260319124803-2.403um-0.2m-77keV-masked.zarr/0/",
+    "coarse_um": 9.366,
+    "fine_um": 2.403,
+    "coarse_shape": [
+      19400,
+      7703,
+      7703
+    ],
+    "fine_shape": [
+      15121,
+      30469,
+      30469
+    ],
+    "transformation_matrix": [
+      [
+        0.2564503688930449,
+        0.0006685990678818032,
+        9.603563807151355e-05,
+        -79.3086543562128
+      ],
+      [
+        -0.0006163676945665671,
+        0.256465129515963,
+        -0.00014845325225652795,
+        -62.667265760125815
+      ],
+      [
+        0.00024803106210993797,
+        0.0001795269707098035,
+        0.25656445460252536,
+        12784.432032701896
+      ]
+    ]
+  },
+  "0009B": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0009B/volumes/20250521125136-8.640um-1.2m-116keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0009B/volumes/20250820154339-2.401um-0.3m-77keV-masked.zarr/0/",
+    "coarse_um": 8.64,
+    "fine_um": 2.401,
+    "coarse_shape": [
+      9598,
+      7837,
+      7837
+    ],
+    "fine_shape": [
+      29112,
+      28259,
+      28259
+    ],
+    "transformation_matrix": [
+      [
+        0.27771230958772125,
+        0.0007583258278108647,
+        0.01060573507982607,
+        -55.0913309463851
+      ],
+      [
+        -0.0004945777640132187,
+        0.277928727502645,
+        -0.008151215695758553,
+        120.22912688305837
+      ],
+      [
+        -0.010685464783360807,
+        0.008223470543547889,
+        0.27737644226704544,
+        237.6244261064179
+      ]
+    ]
+  },
+  "0846A": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0846A/volumes/20250728152254-9.362um-1.2m-113keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0846A/volumes/20260319102732-2.403um-0.2m-77keV-masked.zarr/0/",
+    "coarse_um": 9.362,
+    "fine_um": 2.403,
+    "coarse_shape": [
+      14019,
+      7726,
+      7726
+    ],
+    "fine_shape": [
+      15137,
+      29587,
+      29587
+    ],
+    "transformation_matrix": [
+      [
+        0.2564905785786519,
+        0.00012411843827518925,
+        0.0005092159724025409,
+        -5.9334632841651
+      ],
+      [
+        -0.00010204218384529878,
+        0.25647319248662115,
+        0.00119857851188403,
+        -9.179222744070557
+      ],
+      [
+        -0.0005367994690083312,
+        -0.001109743276766056,
+        0.25667114553933856,
+        1888.996941994098
+      ]
+    ]
+  },
+  "1203": {
+    "coarse_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc1203/volumes/20250820131727-9.362um-1.2m-113keV-masked.zarr/0/",
+    "fine_url": "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc1203/volumes/20260319130212-2.403um-0.2m-77keV-masked.zarr/0/",
+    "coarse_um": 9.362,
+    "fine_um": 2.403,
+    "coarse_shape": [
+      18977,
+      6844,
+      6844
+    ],
+    "fine_shape": [
+      15137,
+      26493,
+      26493
+    ],
+    "transformation_matrix": [
+      [
+        0.25664902000381984,
+        9.868981180967674e-05,
+        0.00010516510830482823,
+        -22.103155137329395
+      ],
+      [
+        -0.0001041586031956253,
+        0.2566299850017905,
+        -0.0003199154582457531,
+        23.852191900452908
+      ],
+      [
+        -8.136236059365892e-06,
+        0.00025708554656703224,
+        0.2569074148072362,
+        7933.418060170214
+      ]
+    ],
+    "zcap": {
+      "frac": 0.66,
+      "coarse_z_max": 12524,
+      "fine_z_max": 9990
+    }
+  }
+}

@@ -1,0 +1,6 @@
+data/raw_patches/
+data/pairs/
+runs/
+__pycache__/
+*.part
+*.pyc
