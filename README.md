@@ -23,6 +23,17 @@ Both checkpoints share the exact same fast `3.303M`-parameter 3-level `UNet3DRes
 
 ---
 
+## Example
+
+![PHerc0009B: native vs trilinear vs r7_clean](docs/images/0009B_upscale_comparison.png)
+
+A 128³ patch of the PHerc0009B 8.64 µm scan, with its corner at zyx `3712, 3840, 3712`, shown as three mid-planes (xy, xz, yz).
+- **Left: native 8.64 µm.** Each voxel is enlarged to 2×2 pixels.
+- **Middle: trilinear 2×** to 4.32 µm.
+- **Right: `weights/r7_clean.pt`** 2× to 4.32 µm.
+
+All three columns share one contrast window. 0009B is one of r7_clean's training scrolls, so this is an in-sample illustration, not a held-out result.
+
 ## Quick Start
 
 ### 1. Install
