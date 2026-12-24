@@ -24,10 +24,13 @@ All six checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-ch
 | **`weights/r7_lite16.pt`** *(Default in `upscale.py`)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Maximum speed & low VRAM** (**`16.3 ms`** `96³` / `54.3 MVox/s` in `ufsm`, `~558 MiB` VRAM; **`0.7146`** 8-scroll macro AUC even zero-shot) |
 | **`weights/v2e_lite16.pt`** *(Best 16-ch for the original scans)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `0.5 *` ground truth `+ 0.5 *` distillation from `r7_clean` (each `L1 + 0.5 * grad3d`) | **Original (pre-`vctomo`) `8.64-9.366 µm` volumes**, at `r7_lite16` speed |
 | **`weights/v2e_lite16_vctomo.pt`** *(For the `vctomo` scans)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0009B, 1203`), `vctomo` inputs | Same recipe, teacher = a 48-ch `r7_clean`-style model trained on `vctomo` pairs | **The `*-vctomo-*` volumes published December 2026 only** |
+| **`weights/v2e_lite16_hybrid.pt`** *(For mixing both kinds of scan)* | `0.368M` (`1.42 MiB`) | Original pairs (`0139, 0814, 0841, 0009B`) + `vctomo` pairs (`0139, 0814, 0009B, 1203`), 50/50 | Same recipe, each scan type distilled from its own teacher | **Mixed training sets**: one upscaler for original and `vctomo` volumes together, until every scroll has a `vctomo` build |
 
 ### Which one for which scan?
 
 The `vctomo` reconstructions arrive already sharpened, so they need their own weights. Look for `vctomo` in the volume name: if it is there, use `v2e_lite16_vctomo.pt`; if not, use `v2e_lite16.pt`.
+
+**Training on both kinds at once? Use `v2e_lite16_hybrid.pt`.** Not every scroll has a `vctomo` build yet (`0841`, for example), so a training set may have to mix original and `vctomo` volumes. The hybrid handles both, so the downstream model sees one upscaler throughout. It is a stopgap: once every scroll you use has a `vctomo` build, switch to `v2e_lite16_vctomo.pt`. If all your volumes are original scans, stay with `v2e_lite16.pt`.
 
 Scores against the real `2.4 µm` scan on 91 patches from held-out regions, averaged over `0139`, `0814`, `0009B` and `1203`:
 
@@ -36,11 +39,15 @@ Scores against the real `2.4 µm` scan on 91 patches from held-out regions, aver
 | Original | `2×` trilinear | `0.888` | `0.690` | `0.549` | `0.025` |
 | Original | **`v2e_lite16`** | **`0.917`** | **`0.755`** | **`0.692`** | **`0.117`** |
 | Original | `v2e_lite16_vctomo` | `0.903` | `0.715` | `0.634` | `0.092` |
+| Original | **`v2e_lite16_hybrid`** | **`0.918`** | **`0.756`** | **`0.693`** | **`0.119`** |
 | `vctomo` | `2×` trilinear | `0.925` | `0.785` | `0.700` | `0.036` |
 | `vctomo` | `v2e_lite16` | `0.932` | `0.797` | `0.752` | `0.119` |
 | `vctomo` | **`v2e_lite16_vctomo`** | **`0.944`** | **`0.824`** | **`0.774`** | **`0.171`** |
+| `vctomo` | **`v2e_lite16_hybrid`** | **`0.944`** | **`0.824`** | **`0.774`** | **`0.167`** |
 
-These numbers use a different patch set from the benchmarks below, so compare them only with each other. Both models trained for 12,000 steps with re-parameterised convolutions (folded into the plain U-Net afterwards) and weight averaging (EMA `0.999`). `train.py` does not include that distillation recipe yet, so it cannot reproduce these two files.
+Downstream check: one fixed ink model, trained on original scans upscaled with `v2e_lite16`, scored on 6 scrolls (mean AUC). On original scans the hybrid gives `0.816` against `0.823` for `v2e_lite16`, with most of the gap from one scroll (`0343`). On `vctomo` scans it gives `0.819` against `0.821` for `v2e_lite16_vctomo`, which is within noise.
+
+These numbers use a different patch set from the benchmarks below, so compare them only with each other. The two single-scan models trained for 12,000 steps and the hybrid for 24,000 (about 12,000 per scan type), all with re-parameterised convolutions (folded into the plain U-Net afterwards) and weight averaging (EMA `0.999`). `train.py` does not include that distillation recipe yet, so it cannot reproduce these three files.
 
 ---
 
@@ -81,6 +88,9 @@ python upscale.py --input chunk.npy --backend ufsm --ufsm-prec mxfp8 --output ch
 
 # New vctomo reconstructions: use the weights trained on them
 python upscale.py --input vctomo_chunk.npy --ckpt weights/v2e_lite16_vctomo.pt --output chunk_2x.npy
+
+# Mixed original + vctomo training sets: one upscaler for both
+python upscale.py --input chunk.npy --ckpt weights/v2e_lite16_hybrid.pt --output chunk_2x.npy
 
 # Using the 6-scroll surface+anomaly checkpoint on a Zarr ROI -> uint8 TIFF
 python upscale.py --input scroll.zarr --roi 1000:1128,2000:2128,2000:2128 \
