@@ -14,7 +14,7 @@ Self-contained PyTorch implementation, pretrained weights, training pipeline, an
 
 ## Shipped Checkpoints (`weights/`)
 
-All four checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-channel `[z, DoG(z)]` input, `head='tri'`, compatible with both PyTorch and `--backend ufsm`) at `base_ch = 48`, `32`, or `16`:
+All six checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-channel `[z, DoG(z)]` input, `head='tri'`, compatible with both PyTorch and `--backend ufsm`) at `base_ch = 48`, `32`, or `16`:
 
 | Checkpoint | Params / Size | Training Data | Loss | Best Use Case |
 | :--- | :---: | :--- | :--- | :--- |
@@ -22,6 +22,25 @@ All four checkpoints share the same 3-level `UNet3DRestorer` architecture (`2`-c
 | **`weights/r10_v3_surfanom.pt`** | `3.303M` (`12.6 MiB`) | 6 scrolls (`+0846A, +1203`; 758 train / 134 val) | Surface-gradient + papyrus-anomaly weighted `L1 + 0.5 * grad3d` | **#1 on core 4 scrolls** (`0.7422` vs `0.7390`), `#2` overall (`0.7143`) |
 | **`weights/r7_lite32.pt`** *(Balanced Lite)* | `1.469M` (`5.62 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Ties `r7_clean` voxel metrics** (`0.9277` `r_all`, `0.1294` `fsc_hi`) at **`2.56×` faster** `ufsm` (`46.6 ms` `96³`, `~1.07 GB` VRAM) |
 | **`weights/r7_lite16.pt`** *(Default in `upscale.py`)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `L1 + 0.5 * grad3d` | **Maximum speed & low VRAM** (**`16.3 ms`** `96³` / `54.3 MVox/s` in `ufsm`, `~558 MiB` VRAM; **`0.7146`** 8-scroll macro AUC even zero-shot) |
+| **`weights/v2e_lite16.pt`** *(Best 16-ch for the original scans)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0841, 0009B`) | `0.5 *` ground truth `+ 0.5 *` distillation from `r7_clean` (each `L1 + 0.5 * grad3d`) | **Original (pre-`vctomo`) `8.64-9.366 µm` volumes**, at `r7_lite16` speed |
+| **`weights/v2e_lite16_vctomo.pt`** *(For the `vctomo` scans)* | `0.368M` (`1.42 MiB`) | 4 scrolls (`0139, 0814, 0009B, 1203`), `vctomo` inputs | Same recipe, teacher = a 48-ch `r7_clean`-style model trained on `vctomo` pairs | **The `*-vctomo-*` volumes published December 2026 only** |
+
+### Which one for which scan?
+
+The `vctomo` reconstructions arrive already sharpened, so they need their own weights. Look for `vctomo` in the volume name: if it is there, use `v2e_lite16_vctomo.pt`; if not, use `v2e_lite16.pt`.
+
+Scores against the real `2.4 µm` scan on 91 patches from held-out regions, averaged over `0139`, `0814`, `0009B` and `1203`:
+
+| Input scan | Upscaler | `r_all` | `r_pap` | `grad_r` | `fsc_hi` |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Original | `2×` trilinear | `0.888` | `0.690` | `0.549` | `0.025` |
+| Original | **`v2e_lite16`** | **`0.917`** | **`0.755`** | **`0.692`** | **`0.117`** |
+| Original | `v2e_lite16_vctomo` | `0.903` | `0.715` | `0.634` | `0.092` |
+| `vctomo` | `2×` trilinear | `0.925` | `0.785` | `0.700` | `0.036` |
+| `vctomo` | `v2e_lite16` | `0.932` | `0.797` | `0.752` | `0.119` |
+| `vctomo` | **`v2e_lite16_vctomo`** | **`0.944`** | **`0.824`** | **`0.774`** | **`0.171`** |
+
+These numbers use a different patch set from the benchmarks below, so compare them only with each other. Both models trained for 12,000 steps with re-parameterised convolutions (folded into the plain U-Net afterwards) and weight averaging (EMA `0.999`). `train.py` does not include that distillation recipe yet, so it cannot reproduce these two files.
 
 ---
 
@@ -59,6 +78,9 @@ python upscale.py --input chunk.npy --ckpt weights/r7_clean.pt --output chunk_2x
 python upscale.py --input chunk.npy --backend torch --output chunk_2x.npy
 # On RTX 50-series Blackwell (sm_120a, CUDA >= 12.8), optionally enable MXFP8:
 python upscale.py --input chunk.npy --backend ufsm --ufsm-prec mxfp8 --output chunk_2x.npy
+
+# New vctomo reconstructions: use the weights trained on them
+python upscale.py --input vctomo_chunk.npy --ckpt weights/v2e_lite16_vctomo.pt --output chunk_2x.npy
 
 # Using the 6-scroll surface+anomaly checkpoint on a Zarr ROI -> uint8 TIFF
 python upscale.py --input scroll.zarr --roi 1000:1128,2000:2128,2000:2128 \
