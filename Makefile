@@ -19,13 +19,19 @@ endif
 
 NVFLAGS := -O3 -std=c++17 $(GENCODE) $(SM120_DEF) -Xcompiler -fPIC,-O3,-Wall -use_fast_math
 TARGET  := upscaler/libufsm_upscaler.so
+TARGET_AUTODOG := upscaler/libufsm_upscaler_autodog.so
 
-all: $(TARGET)
+all: $(TARGET) $(TARGET_AUTODOG)
 
 $(TARGET): csrc/ufsm_upscaler.cu
 	$(NVCC) $(NVFLAGS) -shared $< -o $@
 
-clean:
-	rm -f $(TARGET)
+autodog: $(TARGET_AUTODOG)
 
-.PHONY: all clean
+$(TARGET_AUTODOG): csrc/ufsm_upscaler_autodog.cu
+	$(NVCC) $(NVFLAGS) -shared $< -o $@
+
+clean:
+	rm -f $(TARGET) $(TARGET_AUTODOG)
+
+.PHONY: all autodog clean
